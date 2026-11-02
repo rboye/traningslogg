@@ -590,6 +590,25 @@ function splitName(name) {
   const m = String(name || '').match(/^(.*?)\s*\[(.*)\]\s*$/);
   return m ? { name: m[1].trim(), hint: m[2].trim() } : { name: String(name || '').trim(), hint: '' };
 }
+/**
+ * Info-rad som följer vikterna: skrivs infon som "Torn-maskin: 38, 24, 18, 10 (utgå från 80 kg)" räknas siffrorna om
+ * automatiskt till 80 − vikten i varje set (t.ex. tornmaskinens motvikt). Texten i sheetet rörs inte – bara visningen.
+ */
+const LIVE_HINT_RE = /^(.*?):\s*[\d\s,.\-–]*\s*\((utgå från)\s*(\d+(?:[.,]\d+)?)\s*kg\)\s*$/i;
+function liveHint(hint, ex) {
+  const m = String(hint || '').match(LIVE_HINT_RE);
+  if (!m || !ex || ex.mode !== 'sets') return hint;
+  const base = Number(String(m[3]).replace(',', '.'));
+  const list = (ex.sets || []).map(v => { const w = String(v == null ? '' : v).trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(w) ? fmtNum(base - Number(w)) : '–'; });
+  return m[1] + ': ' + list.join(', ') + ' (' + m[2] + ' ' + fmtNum(base) + ' kg)';
+}
+function updateLiveHints() {
+  if (!form) return;
+  $('exList').querySelectorAll('.card.ex').forEach(card => {
+    const i = +card.dataset.i, nm = splitName(model.passes[form.pass].exercises[i]), h = card.querySelector('.hint');
+    if (h && LIVE_HINT_RE.test(nm.hint)) h.textContent = liveHint(nm.hint, form.ex[i]);
+  });
+}
 function last(arr) { return arr && arr.length ? arr[arr.length - 1] : null; }
 function latestByDate(entries) {
   return entries.reduce((best, e) => (!best || e.date > best.date) ? e : best, null);
@@ -976,7 +995,7 @@ function renderPass() {
            <label class="flabel" style="margin-top:8px">Info / notering</label>
            <textarea data-infotext="${i}" placeholder="t.ex. inställning, vikt att utgå från…">${esc(nm.hint)}</textarea>
            <div class="acts"><button class="ghost" data-infocancel="${i}">Avbryt</button><button class="primary" data-infosave="${i}">Spara</button></div></div>`
-      : (nm.hint ? `<div class="hint">${esc(nm.hint)}</div>` : '');
+      : (nm.hint ? `<div class="hint">${esc(liveHint(nm.hint, ex))}</div>` : '');
     return `<div class="card ex ${form.done && form.done[i] ? 'done' : ''}" data-i="${i}">
       <div class="head">
         <button class="headbtn" data-info="${i}" title="Ändra namn / info"><div class="name">${esc(nm.name) || 'Övning ' + (i+1)}<svg class="pen" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zm2.92 2.33H5v-.92l9.06-9.06.92.92-9.06 9.06zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></div>${form.infoEdit === i ? '' : info}</button>
@@ -1003,7 +1022,7 @@ function renderPass() {
 
 function bindPassEvents() {
   $('exList').querySelectorAll('.set').forEach(inp => {
-    inp.addEventListener('input', () => { form.dirty = true; markChanged(inp); updateSumma(); });
+    inp.addEventListener('input', () => { form.dirty = true; markChanged(inp); updateSumma(); readForm(); updateLiveHints(); });
     inp.addEventListener('focus', () => inp.select());
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); const all = [...document.querySelectorAll('.set,.textcell')]; const k = all.indexOf(inp); if (all[k+1]) all[k+1].focus(); else inp.blur(); }
@@ -1314,11 +1333,19 @@ function comboMonths() {
   ['P1', 'P2'].forEach(k => { const p = model.passes[k], f = firstVolume(p); if (!f) return;
     p.entries.forEach(e => { const v = entryVolume(e, p); if (!(v > 0)) return; const m = e.date.slice(0, 7); ((pm[m] = pm[m] || { P1: [], P2: [] })[k]).push((v / f - 1) * 100); }); });
   const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  // Alla pass i datumordning (för att hitta senaste passet före en månad som saknar det passet)
+  const seq = {}; ['P1', 'P2'].forEach(k => { const p = model.passes[k], f = firstVolume(p); seq[k] = !f ? [] : p.entries.map(e => ({ date: e.date, v: entryVolume(e, p) })).filter(x => x.v > 0).map(x => ({ date: x.date, pct: (x.v / f - 1) * 100 })).sort((a, b) => a.date.localeCompare(b.date)); });
+  const lastBefore = (k, key) => { let r = null; for (const x of seq[k]) { if (x.date.slice(0, 7) < key) r = x; else break; } return r; };
   for (let i = n - 1; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1), key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-    const c = dates.filter(x => x.startsWith(key)).length, a1 = mean((pm[key] || {}).P1 || []), a2 = mean((pm[key] || {}).P2 || []);
+    const c = dates.filter(x => x.startsWith(key)).length;
+    // Snitt per pass den månaden. Saknas ett av passen (t.ex. inget PASS 2 ännu den här månaden) räknas senaste passet
+    // före månaden in i stället, så att snittet inte "sjunker" bara för att ena passet inte hunnit göras.
+    const carried = {};
+    const avgFor = (k) => { const own = mean((pm[key] || {})[k] || []); if (own != null) return own; const lb = lastBefore(k, key); if (lb) { carried[k] = lb.date; return lb.pct; } return null; };
+    const a1 = avgFor('P1'), a2 = avgFor('P2');
     const parts = [a1, a2].filter(x => x != null);
-    out.push({ key, d, count: c, avg: parts.length ? mean(parts) : null, a1, a2, cur: i === 0 });
+    out.push({ key, d, count: c, avg: parts.length ? mean(parts) : null, a1, a2, carried, cur: i === 0 });
   }
   return out;
 }
@@ -1355,8 +1382,8 @@ function renderCombo() {
     const m = months[+rc.dataset.i];
     const f = (ev) => showTip(`<b>${MONTHS[m.d.getMonth()]} ${m.d.getFullYear()}</b><div class="r"><span><i style="--c:var(--bar)"></i>Antal pass</span><b>${m.count}</b></div>` +
       `<div class="r"><span><i style="--c:var(--text)"></i>Snitt P1+P2</span><b>${m.avg == null ? '–' : fp(m.avg)}</b></div>` +
-      (m.a1 != null ? `<div class="r"><span><i style="--c:${SER.P1.color}"></i>PASS 1</span><b>${fp(m.a1)}</b></div>` : '') +
-      (m.a2 != null ? `<div class="r"><span><i style="--c:${SER.P2.color}"></i>PASS 2</span><b>${fp(m.a2)}</b></div>` : ''), ev.clientX, ev.clientY);
+      (m.a1 != null ? `<div class="r"><span><i style="--c:${SER.P1.color}"></i>PASS 1${m.carried.P1 ? ' <small>(' + fmtDate(m.carried.P1) + ')</small>' : ''}</span><b>${fp(m.a1)}</b></div>` : '') +
+      (m.a2 != null ? `<div class="r"><span><i style="--c:${SER.P2.color}"></i>PASS 2${m.carried.P2 ? ' <small>(' + fmtDate(m.carried.P2) + ')</small>' : ''}</span><b>${fp(m.a2)}</b></div>` : ''), ev.clientX, ev.clientY);
     rc.addEventListener('pointermove', f); rc.addEventListener('pointerdown', f); rc.addEventListener('pointerleave', hideTip);
   });
   $('progLegend').innerHTML = `<span style="--c:var(--bar)">Pass per månad (höger axel)</span><span style="--c:var(--text)">Snitt PASS 1 + 2, % vs start</span>`;
