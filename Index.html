@@ -1465,15 +1465,20 @@ function renderExercises() {
   }).join('');
 }
 function sparkline(pts) {
-  const W = 220, H = 88;
+  const W = 220, H = 145; // 65 % högre än förut (88) så att utvecklingen per set syns tydligare
   if (pts.length < 2) return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"><text x="0" y="${H / 2 + 4}">${pts.length ? 'Bara ett pass i spannet' : 'Ingen numerisk data'}</text></svg>`;
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y), xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys), ymax = Math.max(...ys);
-  const X = x => 2 + (x - xmin) / ((xmax - xmin) || 1) * (W - 8), Y = y => 8 + (ymax - y) / ((ymax - ymin) || 1) * (H - 18);
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y), xmin = Math.min(...xs), xmax = Math.max(...xs);
+  // Hjälplinjer på jämna kg-värden; skalan följer linjerna så att etiketterna stämmer exakt
+  const lo0 = Math.min(...ys), hi0 = Math.max(...ys);
+  const t = lo0 === hi0 ? niceTicks(lo0 * 0.9, hi0 * 1.1 || 1, 4) : niceTicks(lo0, hi0, 4), ymin = t.lo, ymax = t.hi; // oförändrad vikt: visa ett rimligt spann runt värdet
+  const top = 6, bot = 6;
+  const X = x => 2 + (x - xmin) / ((xmax - xmin) || 1) * (W - 8), Y = y => top + (ymax - y) / ((ymax - ymin) || 1) * (H - top - bot);
   const d = pts.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join(' ');
   const lp = pts[pts.length - 1];
-  // min/max-etiketter (utanför svg:n så att texten inte sträcks) så att skalan går att läsa av
-  const lbl = ymax !== ymin ? `<span class="spl" style="top:0">${fmtNum(ymax)}</span><span class="spl" style="bottom:0">${fmtNum(ymin)}</span>` : '';
-  return `<div style="position:relative"><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/><circle cx="${X(lp.x)}" cy="${Y(lp.y)}" r="3.5" fill="var(--s1)" stroke="var(--card)" stroke-width="2"/></svg>${lbl}</div>`;
+  const grid = t.ticks.map(v => `<line x1="0" x2="${W}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--grid)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('');
+  // Etiketter i HTML (utanför svg:n så att texten inte sträcks), placerade i procent av höjden så att de ligger på sin linje
+  const lbl = t.ticks.map(v => `<span class="spl" style="top:${(Y(v) / H * 100).toFixed(2)}%;transform:translateY(-50%)">${fmtNum(v)}</span>`).join('');
+  return `<div style="position:relative"><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none">${grid}<path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/><circle cx="${X(lp.x)}" cy="${Y(lp.y)}" r="3.5" fill="var(--s1)" stroke="var(--card)" stroke-width="2"/></svg>${lbl}</div>`;
 }
 
 function renderWeeks() {
