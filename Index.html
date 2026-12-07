@@ -1465,7 +1465,7 @@ function renderExercises() {
   }).join('');
 }
 function sparkline(pts) {
-  const W = 220, H = 145; // 65 % högre än förut (88) så att utvecklingen per set syns tydligare
+  const W = 220, H = 190; // högre än förut (88 → 145 → 190) så att utvecklingen per set syns tydligare
   if (pts.length < 2) return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"><text x="0" y="${H / 2 + 4}">${pts.length ? 'Bara ett pass i spannet' : 'Ingen numerisk data'}</text></svg>`;
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y), xmin = Math.min(...xs), xmax = Math.max(...xs);
   // Hjälplinjer på jämna kg-värden; skalan följer linjerna så att etiketterna stämmer exakt
